@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { z } from "zod";
 import { slugify } from "@/lib/utils/slugify";
 import { requireAdmin } from "@/lib/auth";
@@ -21,6 +22,35 @@ const categorySchema = z.object({
   isActive: z.boolean().optional(),
 });
 
+function nestedCategories(includeEmpty: boolean) {
+  const active = includeEmpty ? {} : { isActive: true };
+  return prisma.category.findMany({
+    where: { parentId: null, ...active },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+    include: {
+      _count: { select: { products: true } },
+      children: {
+        where: active,
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+        include: {
+          _count: { select: { products: true } },
+          children: {
+            where: active,
+            orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+            include: {
+              _count: { select: { products: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+// The public tree is read on every storefront page that lists categories; serve it
+// from the data cache. The admin view (includeEmpty) stays live.
+const cachedNestedCategories = cachedQuery("categories:nested", () => nestedCategories(false));
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -40,28 +70,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(categories, { headers: PRIVATE_CACHE_HEADERS });
     }
 
-    const active = includeEmpty ? {} : { isActive: true };
-    const categories = await prisma.category.findMany({
-      where: { parentId: null, ...active },
-      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      include: {
-        _count: { select: { products: true } },
-        children: {
-          where: active,
-          orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-          include: {
-            _count: { select: { products: true } },
-            children: {
-              where: active,
-              orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-              include: {
-                _count: { select: { products: true } },
-              },
-            },
-          },
-        },
-      },
-    });
+    const categories = includeEmpty ? await nestedCategories(true) : await cachedNestedCategories();
 
     if (includeEmpty) {
       return NextResponse.json(categories, { headers: PRIVATE_CACHE_HEADERS });

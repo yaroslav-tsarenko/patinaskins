@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { STORE_POLICY } from "@/config/store-policy";
 import { googleTaxonomyFor } from "@/config/google-taxonomy";
 import { getRate, isSupportedCurrency, type SupportedCurrency } from "@/lib/exchange-rates";
@@ -97,7 +98,7 @@ function characteristic(value: unknown, keys: string[]): string | null {
   return null;
 }
 
-export async function loadFeedItems(): Promise<FeedItem[]> {
+async function loadLoadFeedItems(): Promise<FeedItem[]> {
   const [tree, products] = await Promise.all([
     getCategoryTree(),
     prisma.product.findMany({
@@ -260,3 +261,5 @@ export function feedHeaders(contentType: string, cacheSeconds = FEED_CACHE_SECON
     ...(filename ? { "Content-Disposition": `inline; filename="${filename}"` } : {}),
   };
 }
+
+export const loadFeedItems = cachedQuery("feed:loadFeedItems", loadLoadFeedItems);

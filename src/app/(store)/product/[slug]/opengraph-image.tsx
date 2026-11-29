@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { getTranslations } from "next-intl/server";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { BRAND } from "@/lib/brand";
 import { STORE_POLICY } from "@/config/store-policy";
 import { defaultLocale } from "@/i18n/config";
@@ -13,7 +14,7 @@ export const revalidate = 3600;
 
 type SlugParams = { slug: string } | Promise<{ slug: string }>;
 
-const loadProduct = cache(async (slug: string) =>
+const loadProduct = cache(cachedQuery("og:product", (slug: string) =>
   prisma.product.findUnique({
     where: { slug },
     select: {
@@ -24,7 +25,7 @@ const loadProduct = cache(async (slug: string) =>
       categories: { select: { category: { select: { name: true, parentId: true, isActive: true } } } },
     },
   }),
-);
+));
 
 export async function generateImageMetadata({ params }: { params: SlugParams }) {
   const { slug } = await params;

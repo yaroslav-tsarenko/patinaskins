@@ -1,14 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
+
+const brandRows = cachedQuery("catalog:brands", () =>
+  prisma.product.findMany({
+    where: { status: "ACTIVE", brand: { not: null } },
+    select: { brand: true },
+    distinct: ["brand"],
+    orderBy: { brand: "asc" },
+  }),
+);
 
 export async function GET() {
   try {
-    const products = await prisma.product.findMany({
-      where: { status: "ACTIVE", brand: { not: null } },
-      select: { brand: true },
-      distinct: ["brand"],
-      orderBy: { brand: "asc" },
-    });
+    const products = await brandRows();
 
     const brands = products.map((p) => p.brand).filter(Boolean) as string[];
     return NextResponse.json(brands, {

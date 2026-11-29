@@ -1,6 +1,7 @@
 import { cache } from "react";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { mentionsSupplier, publicBrand } from "@/lib/utils/supplier";
 import { isNewArrival, newArrivalCutoff } from "@/lib/new-arrivals";
 import type { SkinProduct } from "@/components/skin/SkinTray";
@@ -40,12 +41,16 @@ export interface CategoryTree {
   uniqueArt: (category: CategoryRecord) => string | null;
 }
 
-export const getCategoryTree = cache(async (): Promise<CategoryTree> => {
-  const all = await prisma.category.findMany({
+const activeCategories = cachedQuery("categories:active", () =>
+  prisma.category.findMany({
     where: { isActive: true },
     select: { id: true, name: true, slug: true, description: true, imageUrl: true, parentId: true, sortOrder: true },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-  });
+  }),
+);
+
+export const getCategoryTree = cache(async (): Promise<CategoryTree> => {
+  const all = await activeCategories();
   const bySlug = new Map(all.map((c) => [c.slug, c]));
   const byId = new Map(all.map((c) => [c.id, c]));
   const childMap = new Map<string, CategoryRecord[]>();
@@ -162,14 +167,8 @@ function scoreFor(name: string, query: string): number {
   return 0;
 }
 
-async function loadRows(scope: CatalogScope, tree: CategoryTree): Promise<Row[]> {
-  const where: Prisma.ProductWhereInput = { status: "ACTIVE" };
-  if (scope.kind === "category") where.categories = { some: { categoryId: { in: tree.subtreeIds(scope.category.id) } } };
-  if (scope.kind === "search") {
-    if (scope.query.length < 2 || mentionsSupplier(scope.query)) return [];
-    Object.assign(where, searchWhere(scope.query));
-  }
-  const rows = await prisma.product.findMany({
+const catalogRows = cachedQuery("catalog:rows", (where: Prisma.ProductWhereInput) =>
+  prisma.product.findMany({
     where,
     select: {
       id: true,
@@ -184,7 +183,17 @@ async function loadRows(scope: CatalogScope, tree: CategoryTree): Promise<Row[]>
       _count: { select: { orderItems: true } },
       skin: { select: SKIN_SELECT },
     },
-  });
+  }),
+);
+
+async function loadRows(scope: CatalogScope, tree: CategoryTree): Promise<Row[]> {
+  const where: Prisma.ProductWhereInput = { status: "ACTIVE" };
+  if (scope.kind === "category") where.categories = { some: { categoryId: { in: tree.subtreeIds(scope.category.id) } } };
+  if (scope.kind === "search") {
+    if (scope.query.length < 2 || mentionsSupplier(scope.query)) return [];
+    Object.assign(where, searchWhere(scope.query));
+  }
+  const rows = await catalogRows(where);
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -277,26 +286,30 @@ function leafCategory(categories: { category: { name: string; slug: string; pare
   return leaf?.category ?? null;
 }
 
+const skinProductRecords = cachedQuery("catalog:skin-products", (ids: string[]) =>
+  prisma.product.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      sku: true,
+      price: true,
+      comparePrice: true,
+      quantity: true,
+      trackInventory: true,
+      createdAt: true,
+      images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, alt: true } },
+      categories: { select: { category: { select: { name: true, slug: true, parentId: true } } } },
+      skin: { select: SKIN_SELECT },
+    },
+  }),
+);
+
 export async function loadSkinProducts(ids: string[]): Promise<SkinProduct[]> {
   if (ids.length === 0) return [];
   const [records, newSince] = await Promise.all([
-    prisma.product.findMany({
-      where: { id: { in: ids } },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        sku: true,
-        price: true,
-        comparePrice: true,
-        quantity: true,
-        trackInventory: true,
-        createdAt: true,
-        images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, alt: true } },
-        categories: { select: { category: { select: { name: true, slug: true, parentId: true } } } },
-        skin: { select: SKIN_SELECT },
-      },
-    }),
+    skinProductRecords(ids),
     newArrivalCutoff(),
   ]);
   const byId = new Map(records.map((r) => [r.id, r]));
@@ -493,11 +506,15 @@ export interface CategoryStats {
   maxPrice: number | null;
 }
 
-export async function categoryStats(categoryIds: string[]): Promise<CategoryStats> {
-  const rows = await prisma.product.findMany({
+const categoryStatRows = cachedQuery("catalog:category-stats", (categoryIds: string[]) =>
+  prisma.product.findMany({
     where: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } },
     select: { price: true, quantity: true, trackInventory: true },
-  });
+  }),
+);
+
+export async function categoryStats(categoryIds: string[]): Promise<CategoryStats> {
+  const rows = await categoryStatRows(categoryIds);
   const prices = rows.map((r) => Number(r.price));
   return {
     count: rows.length,
@@ -507,11 +524,15 @@ export async function categoryStats(categoryIds: string[]): Promise<CategoryStat
   };
 }
 
-export async function categoryCounts(tree: CategoryTree): Promise<Map<string, number>> {
-  const links = await prisma.productCategory.findMany({
+const activeCategoryLinks = cachedQuery("catalog:category-links", () =>
+  prisma.productCategory.findMany({
     where: { product: { status: "ACTIVE" }, category: { isActive: true } },
     select: { productId: true, categoryId: true },
-  });
+  }),
+);
+
+export async function categoryCounts(tree: CategoryTree): Promise<Map<string, number>> {
+  const links = await activeCategoryLinks();
   const byCategory = new Map<string, Set<string>>();
   for (const link of links) {
     const set = byCategory.get(link.categoryId) ?? new Set<string>();

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { pageMetadata, pagedDescription } from "@/lib/seo/metadata";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { RARITIES, raritySlug } from "@/lib/skins/cs2";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs/Breadcrumbs";
 import { CatalogBrowser } from "@/components/catalog/CatalogBrowser";
@@ -29,12 +30,16 @@ function relatedRoots(tree: CategoryTree, counts: Map<string, number>, root: Cat
   return tree.roots.filter((c) => c.id !== root.id && (counts.get(c.id) ?? 0) > 0).slice(0, 3);
 }
 
-async function rarityCounts(categoryIds: string[]) {
-  const rows = await prisma.skin.groupBy({
+const rarityRows = cachedQuery("catalog:rarity-counts", (categoryIds: string[]) =>
+  prisma.skin.groupBy({
     by: ["rarity"],
     where: { product: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } } },
     _count: { _all: true },
-  });
+  }),
+);
+
+async function rarityCounts(categoryIds: string[]) {
+  const rows = await rarityRows(categoryIds);
   return new Map(rows.map((r) => [r.rarity, r._count._all]));
 }
 

@@ -1,3 +1,4 @@
+import { invalidateCatalog } from "@/lib/catalog-cache";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -223,6 +224,9 @@ export async function syncCatalog(options: { source?: CatalogSource; label?: str
         WHERE pc."categoryId" = c."id" AND p."status" = 'ACTIVE'::"ProductStatus"
       ), "updatedAt" = now()
       WHERE c."id" IN (SELECT DISTINCT pc2."categoryId" FROM "ProductCategory" pc2 JOIN "Skin" s ON s."productId" = pc2."productId")`;
+
+    // The raw UPDATEs above bypass the Prisma write hook, so drop the storefront cache here.
+    invalidateCatalog();
 
     const byType: Record<string, number> = {};
     for (const c of selected) byType[c.weaponType] = (byType[c.weaponType] ?? 0) + 1;

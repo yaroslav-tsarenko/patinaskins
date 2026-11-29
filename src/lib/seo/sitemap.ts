@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { STORE_POLICY } from "@/config/store-policy";
 import { POLICY_SLUGS, policyHref } from "@/components/layout/PolicyLayout/policies";
 import { categoryCounts, getCategoryTree } from "@/components/catalog/catalog-query";
@@ -64,7 +65,7 @@ function maxDate(...dates: (Date | null | undefined)[]): Date | null {
   return valid.length ? new Date(Math.max(...valid.map((d) => d.getTime()))) : null;
 }
 
-export async function staticPageEntries(): Promise<SitemapEntry[]> {
+async function loadStaticPageEntries(): Promise<SitemapEntry[]> {
   const [latest, pages] = await Promise.all([
     latestProductUpdate(),
     prisma.page.findMany({ where: { isActive: true }, select: { slug: true, updatedAt: true }, orderBy: { slug: "asc" } }),
@@ -82,7 +83,7 @@ export async function staticPageEntries(): Promise<SitemapEntry[]> {
   ];
 }
 
-export async function categoryEntries(): Promise<SitemapEntry[]> {
+async function loadCategoryEntries(): Promise<SitemapEntry[]> {
   const tree = await getCategoryTree();
   const [counts, meta, links] = await Promise.all([
     categoryCounts(tree),
@@ -113,12 +114,12 @@ export async function categoryEntries(): Promise<SitemapEntry[]> {
     });
 }
 
-export async function productSitemapCount(): Promise<number> {
+async function loadProductSitemapCount(): Promise<number> {
   const total = await prisma.product.count({ where: ACTIVE_PRODUCT });
   return Math.max(1, Math.ceil(total / SITEMAP_PRODUCTS_PER_FILE));
 }
 
-export async function productEntries(chunk: number): Promise<SitemapEntry[]> {
+async function loadProductEntries(chunk: number): Promise<SitemapEntry[]> {
   const products = await prisma.product.findMany({
     where: ACTIVE_PRODUCT,
     select: { slug: true, updatedAt: true, images: { orderBy: { sortOrder: "asc" }, select: { url: true } } },
@@ -133,7 +134,7 @@ export async function productEntries(chunk: number): Promise<SitemapEntry[]> {
   }));
 }
 
-export async function sitemapIndexEntries(): Promise<SitemapEntry[]> {
+async function loadSitemapIndexEntries(): Promise<SitemapEntry[]> {
   const [chunks, latest, categoryLatest] = await Promise.all([
     productSitemapCount(),
     latestProductUpdate(),
@@ -145,3 +146,9 @@ export async function sitemapIndexEntries(): Promise<SitemapEntry[]> {
     ...Array.from({ length: chunks }, (_, i) => ({ loc: absoluteUrl(`/sitemaps/products-${i + 1}.xml`), lastmod: latest })),
   ];
 }
+
+export const staticPageEntries = cachedQuery("sitemap:staticPageEntries", loadStaticPageEntries);
+export const categoryEntries = cachedQuery("sitemap:categoryEntries", loadCategoryEntries);
+export const productSitemapCount = cachedQuery("sitemap:productSitemapCount", loadProductSitemapCount);
+export const productEntries = cachedQuery("sitemap:productEntries", loadProductEntries);
+export const sitemapIndexEntries = cachedQuery("sitemap:sitemapIndexEntries", loadSitemapIndexEntries);

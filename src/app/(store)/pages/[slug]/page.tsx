@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { PolicyLayout } from "@/components/layout/PolicyLayout/PolicyLayout";
 import { pageMetadata } from "@/lib/seo/metadata";
 
@@ -8,8 +9,10 @@ interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+const pageBySlug = cachedQuery("page", (slug: string) => prisma.page.findUnique({ where: { slug } }));
+
 async function getPage(slug: string) {
-  const page = await prisma.page.findUnique({ where: { slug } });
+  const page = await pageBySlug(slug);
   return page && page.isActive ? page : null;
 }
 

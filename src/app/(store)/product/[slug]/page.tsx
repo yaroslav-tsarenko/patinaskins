@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery, cachedRaw } from "@/lib/db-cache";
 import { pageMetadata } from "@/lib/seo/metadata";
 import { publicBrand } from "@/lib/utils/supplier";
 import { clampText, htmlToText } from "@/lib/utils/sanitize-html";
@@ -25,8 +26,8 @@ interface ProductPageProps {
   params: Promise<{ slug: string }>;
 }
 
-const getProduct = cache(async (slug: string) => {
-  const product = await prisma.product.findUnique({
+const productBySlug = cachedQuery("product", (slug: string) =>
+  prisma.product.findUnique({
     where: { slug },
     select: {
       id: true,
@@ -50,7 +51,11 @@ const getProduct = cache(async (slug: string) => {
       images: { orderBy: { sortOrder: "asc" }, select: { id: true, url: true, alt: true } },
       categories: { select: { category: { select: { id: true, name: true, slug: true, parentId: true, isActive: true } } } },
     },
-  });
+  }),
+);
+
+const getProduct = cache(async (slug: string) => {
+  const product = await productBySlug(slug);
   if (!product || product.status !== "ACTIVE") return null;
   return product;
 });
@@ -83,7 +88,7 @@ async function categoryPath(product: ProductRecord) {
 }
 
 async function ids(query: Prisma.Sql): Promise<string[]> {
-  const rows = await prisma.$queryRaw<{ id: string }[]>(query);
+  const rows = await cachedRaw<{ id: string }[]>(query);
   return rows.map((r) => r.id);
 }
 
@@ -113,12 +118,12 @@ export default async function ProductPage({ params }: ProductPageProps) {
   const notIn = () => Prisma.sql`AND p."id" NOT IN (${Prisma.join([...exclude])})`;
 
   const siblings = skin?.skinName
-    ? await prisma.$queryRaw<{ id: string; slug: string; exterior: string | null; isStatTrak: boolean; price: number }[]>`
+    ? await cachedRaw<{ id: string; slug: string; exterior: string | null; isStatTrak: boolean; price: number }[]>(Prisma.sql`
         SELECT p."id", p."slug", s."exterior", s."isStatTrak", p."price"::float AS price
         FROM "Product" p JOIN "Skin" s ON s."productId" = p."id"
         WHERE ${LIVE} AND s."weapon" = ${skin.weapon} AND s."skinName" = ${skin.skinName}
           AND s."isSouvenir" = ${skin.isSouvenir} AND s."phase" IS NOT DISTINCT FROM ${skin.phase}
-        ORDER BY p."price" ASC`
+        ORDER BY p."price" ASC`)
     : [];
 
   const cheapest = (code: string | null, st: boolean) => siblings.find((s) => s.exterior === code && s.isStatTrak === st && s.id !== product.id) ?? null;

@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { cachedQuery } from "@/lib/db-cache";
 import { EXTERIORS, WEAPON_TYPES, raritySlug, type RaritySlug } from "@/lib/skins/cs2";
 import { loadSkinProducts } from "@/components/catalog/catalog-query";
 import { MERCH, PRICE_BANDS } from "@/config/merchandising";
@@ -36,7 +37,9 @@ const TIER_LABEL: Record<RaritySlug, string> = {
   gold: "Extraordinary",
 };
 
-export async function getHomeData(): Promise<HomeData> {
+export const getHomeData = cachedQuery("home", loadHomeData);
+
+async function loadHomeData(): Promise<HomeData> {
   const claimed = new Set<string>();
   const claim = (ids: string[]) => ids.forEach((id) => claimed.add(id));
 
