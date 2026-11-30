@@ -29,5 +29,11 @@
         }
       ]
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/warm-cache",
+      "schedule": "23 4 * * *"
+    }
   ]
 }

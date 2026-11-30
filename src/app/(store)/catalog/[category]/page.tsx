@@ -8,7 +8,7 @@ import { RARITIES, raritySlug } from "@/lib/skins/cs2";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs/Breadcrumbs";
 import { CatalogBrowser } from "@/components/catalog/CatalogBrowser";
 import { CategoryOpener } from "@/components/catalog/CategoryOpener";
-import { categoryCounts, categoryStats, getCategoryTree, queryCatalog, type CategoryRecord, type CategoryTree } from "@/components/catalog/catalog-query";
+import { activeRowsIn, categoryCounts, categoryStats, getCategoryTree, queryCatalog, type CategoryRecord, type CategoryTree } from "@/components/catalog/catalog-query";
 import { hasActiveFilters, parseCatalogParams, type RawSearchParams } from "@/components/catalog/catalog-url";
 
 interface CategoryPageProps {
@@ -30,12 +30,23 @@ function relatedRoots(tree: CategoryTree, counts: Map<string, number>, root: Cat
   return tree.roots.filter((c) => c.id !== root.id && (counts.get(c.id) ?? 0) > 0).slice(0, 3);
 }
 
-const rarityRows = cachedQuery("catalog:rarity-counts", (categoryIds: string[]) =>
-  prisma.skin.groupBy({
-    by: ["rarity"],
-    where: { product: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } } },
-    _count: { _all: true },
-  }),
+const rarityRows = cachedQuery(
+  "catalog:rarity-counts",
+  (categoryIds: string[]) =>
+    prisma.skin.groupBy({
+      by: ["rarity"],
+      where: { product: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } } },
+      _count: { _all: true },
+    }),
+  {
+    fallback: async (categoryIds) => {
+      const counts = new Map<string, number>();
+      for (const row of await activeRowsIn(categoryIds)) {
+        if (row.skin) counts.set(row.skin.rarity, (counts.get(row.skin.rarity) ?? 0) + 1);
+      }
+      return [...counts].map(([rarity, n]) => ({ rarity, _count: { _all: n } }));
+    },
+  },
 );
 
 async function rarityCounts(categoryIds: string[]) {

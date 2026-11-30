@@ -3,14 +3,18 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CATALOG_TAG } from "@/lib/catalog-cache";
 
-// Storefront reads go through Next's data cache so that page views and crawler
-// traffic do not reach Postgres. Neon bills compute for every minute the database
-// is awake and only suspends after 5 idle minutes, so an uncached storefront keeps
-// it running around the clock and burns the monthly allowance. Cached entries are
-// dropped whenever a catalogue row is written (see invalidateCatalog, called from prisma.ts)
-// and otherwise refresh every few hours as a backstop.
+// Storefront reads go through Next's data cache for two reasons:
+//  - page views and crawler traffic do not reach Postgres, so Neon can suspend
+//    (it bills compute for every minute the database is awake);
+//  - the storefront keeps working when Postgres is down. Entries are only ever
+//    marked stale, never dropped (time-based refresh, and invalidateCatalog which
+//    prisma.ts calls on catalogue writes). A stale entry is served at once and
+//    refreshed in the background; if that refresh fails, the old copy stays.
+// A read with no cache entry at all still needs the database, so reads whose
+// arguments vary (ids, slugs, search terms) can pass a fallback that answers from
+// a whole-catalogue snapshot instead. /api/cron/warm-cache keeps everything warm.
 
-export const CATALOG_REVALIDATE_SECONDS = 6 * 60 * 60;
+export const CATALOG_REVALIDATE_SECONDS = 24 * 60 * 60;
 
 // The data cache stores JSON, which would turn Date into string and Prisma.Decimal
 // into string. Encode both so cached rows come back exactly as Prisma returned them.
@@ -45,13 +49,31 @@ function decode<T>(text: string): T {
 export function cachedQuery<A extends unknown[], R>(
   key: string,
   fn: (...args: A) => Promise<R>,
-  revalidate: number = CATALOG_REVALIDATE_SECONDS,
+  options: {
+    revalidate?: number;
+    /** Answers the same call from other cached data when there is no entry and the read fails. */
+    fallback?: (...args: A) => Promise<R>;
+  } = {},
 ): (...args: A) => Promise<R> {
-  const cached = unstable_cache(async (...args: A) => encode(await fn(...args)), ["db", key], {
+  const read = async (...args: A) => encode(await fn(...args));
+  // unstable_cache keys entries by the callback's source text. That text is minified
+  // differently in each bundle and each build, so the same read from a page, a route
+  // handler or the next deployment would miss the others' entries. Pin it to the key.
+  read.toString = () => `db-cache:${key}`;
+  const cached = unstable_cache(read, ["db", key], {
     tags: [CATALOG_TAG],
-    revalidate,
+    revalidate: options.revalidate ?? CATALOG_REVALIDATE_SECONDS,
   });
-  return async (...args: A) => decode<R>(await cached(...args));
+  const { fallback } = options;
+  return async (...args: A) => {
+    try {
+      return decode<R>(await cached(...args));
+    } catch (error) {
+      if (!fallback) throw error;
+      console.error(`[db-cache] ${key}: read failed, answering from the fallback`, error);
+      return fallback(...args);
+    }
+  };
 }
 
 // Prisma.Sql is already flattened into its literal parts and bound values, so the

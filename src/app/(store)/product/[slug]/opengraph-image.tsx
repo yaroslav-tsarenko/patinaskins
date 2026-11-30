@@ -2,6 +2,7 @@ import { cache } from "react";
 import { getTranslations } from "next-intl/server";
 import { prisma } from "@/lib/prisma";
 import { cachedQuery } from "@/lib/db-cache";
+import { activeProductCards } from "@/components/catalog/catalog-query";
 import { BRAND } from "@/lib/brand";
 import { STORE_POLICY } from "@/config/store-policy";
 import { defaultLocale } from "@/i18n/config";
@@ -14,18 +15,29 @@ export const revalidate = 3600;
 
 type SlugParams = { slug: string } | Promise<{ slug: string }>;
 
-const loadProduct = cache(cachedQuery("og:product", (slug: string) =>
-  prisma.product.findUnique({
-    where: { slug },
-    select: {
-      name: true,
-      status: true,
-      price: true,
-      images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true } },
-      categories: { select: { category: { select: { name: true, parentId: true, isActive: true } } } },
+const loadProduct = cache(
+  cachedQuery(
+    "og:product",
+    (slug: string) =>
+      prisma.product.findUnique({
+        where: { slug },
+        select: {
+          name: true,
+          status: true,
+          price: true,
+          images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true } },
+          categories: { select: { category: { select: { name: true, parentId: true, isActive: true } } } },
+        },
+      }),
+    {
+      // Without the database, only slugs in the catalogue snapshot can have an image.
+      fallback: async (slug) => {
+        if ((await activeProductCards()).some((p) => p.slug === slug)) throw new Error(`OG data for ${slug} is not cached and the database is unavailable`);
+        return null;
+      },
     },
-  }),
-));
+  ),
+);
 
 export async function generateImageMetadata({ params }: { params: SlugParams }) {
   const { slug } = await params;

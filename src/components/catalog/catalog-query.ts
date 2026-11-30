@@ -167,33 +167,56 @@ function scoreFor(name: string, query: string): number {
   return 0;
 }
 
-const catalogRows = cachedQuery("catalog:rows", (where: Prisma.ProductWhereInput) =>
-  prisma.product.findMany({
-    where,
-    select: {
-      id: true,
-      name: true,
-      price: true,
-      comparePrice: true,
-      quantity: true,
-      trackInventory: true,
-      brand: true,
-      createdAt: true,
-      categories: { select: { categoryId: true } },
-      _count: { select: { orderItems: true } },
-      skin: { select: SKIN_SELECT },
-    },
-  }),
+const ROW_SELECT = {
+  id: true,
+  name: true,
+  sku: true,
+  price: true,
+  comparePrice: true,
+  quantity: true,
+  trackInventory: true,
+  brand: true,
+  createdAt: true,
+  categories: { select: { categoryId: true } },
+  _count: { select: { orderItems: true } },
+  skin: { select: SKIN_SELECT },
+} satisfies Prisma.ProductSelect;
+
+type RowRecord = Prisma.ProductGetPayload<{ select: typeof ROW_SELECT }>;
+
+/** Every active product's catalogue row: the snapshot the other reads fall back to. */
+export const activeCatalogRows = cachedQuery("catalog:rows:active", () =>
+  prisma.product.findMany({ where: { status: "ACTIVE" }, select: ROW_SELECT }),
+);
+
+function matchesText(record: { name: string; sku: string | null }, query: string): boolean {
+  const q = query.toLowerCase();
+  return record.name.toLowerCase().includes(q) || Boolean(record.sku?.toLowerCase().includes(q));
+}
+
+const searchRows = cachedQuery(
+  "catalog:rows:search",
+  (query: string) => prisma.product.findMany({ where: { status: "ACTIVE", ...searchWhere(query) }, select: ROW_SELECT }),
+  // Without the database, search names and SKUs in the snapshot instead.
+  { fallback: async (query) => (await activeCatalogRows()).filter((r) => matchesText(r, query)) },
 );
 
 async function loadRows(scope: CatalogScope, tree: CategoryTree): Promise<Row[]> {
-  const where: Prisma.ProductWhereInput = { status: "ACTIVE" };
-  if (scope.kind === "category") where.categories = { some: { categoryId: { in: tree.subtreeIds(scope.category.id) } } };
+  let rows: RowRecord[];
   if (scope.kind === "search") {
     if (scope.query.length < 2 || mentionsSupplier(scope.query)) return [];
-    Object.assign(where, searchWhere(scope.query));
+    rows = await searchRows(scope.query);
+  } else {
+    // Category pages filter the one cached snapshot rather than caching a query per
+    // category, so any category renders from cache.
+    const all = await activeCatalogRows();
+    if (scope.kind === "category") {
+      const ids = new Set(tree.subtreeIds(scope.category.id));
+      rows = all.filter((r) => r.categories.some((c) => ids.has(c.categoryId)));
+    } else {
+      rows = all;
+    }
   }
-  const rows = await catalogRows(where);
   return rows.map((r) => ({
     id: r.id,
     name: r.name,
@@ -286,24 +309,36 @@ function leafCategory(categories: { category: { name: string; slug: string; pare
   return leaf?.category ?? null;
 }
 
-const skinProductRecords = cachedQuery("catalog:skin-products", (ids: string[]) =>
-  prisma.product.findMany({
-    where: { id: { in: ids } },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      sku: true,
-      price: true,
-      comparePrice: true,
-      quantity: true,
-      trackInventory: true,
-      createdAt: true,
-      images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, alt: true } },
-      categories: { select: { category: { select: { name: true, slug: true, parentId: true } } } },
-      skin: { select: SKIN_SELECT },
+const CARD_SELECT = {
+  id: true,
+  name: true,
+  slug: true,
+  sku: true,
+  status: true,
+  price: true,
+  comparePrice: true,
+  quantity: true,
+  trackInventory: true,
+  createdAt: true,
+  images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true, alt: true } },
+  categories: { select: { category: { select: { name: true, slug: true, parentId: true } } } },
+  skin: { select: SKIN_SELECT },
+} satisfies Prisma.ProductSelect;
+
+/** Card data for every active product: the snapshot card reads fall back to. */
+export const activeProductCards = cachedQuery("catalog:cards:active", () =>
+  prisma.product.findMany({ where: { status: "ACTIVE" }, select: CARD_SELECT }),
+);
+
+const skinProductRecords = cachedQuery(
+  "catalog:skin-products",
+  (ids: string[]) => prisma.product.findMany({ where: { id: { in: ids } }, select: CARD_SELECT }),
+  {
+    fallback: async (ids) => {
+      const wanted = new Set(ids);
+      return (await activeProductCards()).filter((p) => wanted.has(p.id));
     },
-  }),
+  },
 );
 
 export async function loadSkinProducts(ids: string[]): Promise<SkinProduct[]> {
@@ -506,12 +541,21 @@ export interface CategoryStats {
   maxPrice: number | null;
 }
 
-const categoryStatRows = cachedQuery("catalog:category-stats", (categoryIds: string[]) =>
-  prisma.product.findMany({
-    where: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } },
-    select: { price: true, quantity: true, trackInventory: true },
-  }),
+const categoryStatRows = cachedQuery(
+  "catalog:category-stats",
+  (categoryIds: string[]) =>
+    prisma.product.findMany({
+      where: { status: "ACTIVE", categories: { some: { categoryId: { in: categoryIds } } } },
+      select: { price: true, quantity: true, trackInventory: true },
+    }),
+  { fallback: (categoryIds) => activeRowsIn(categoryIds) },
 );
+
+/** Active snapshot rows linked to any of the categories. */
+export async function activeRowsIn(categoryIds: string[]): Promise<RowRecord[]> {
+  const ids = new Set(categoryIds);
+  return (await activeCatalogRows()).filter((r) => r.categories.some((c) => ids.has(c.categoryId)));
+}
 
 export async function categoryStats(categoryIds: string[]): Promise<CategoryStats> {
   const rows = await categoryStatRows(categoryIds);

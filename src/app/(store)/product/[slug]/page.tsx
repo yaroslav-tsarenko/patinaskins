@@ -16,7 +16,7 @@ import { VariantLadder, type VariantRow } from "@/components/product/VariantLadd
 import { productJsonLd } from "@/components/product/product-structured-data";
 import { ProductRail } from "@/components/home/ProductRail";
 import { RecentlyViewed, RecordView } from "@/components/skin/RecentlyViewed";
-import { SKIN_SELECT, getCategoryTree, loadSkinProducts, skinSummary } from "@/components/catalog/catalog-query";
+import { SKIN_SELECT, activeProductCards, getCategoryTree, loadSkinProducts, skinSummary } from "@/components/catalog/catalog-query";
 import { EXTERIORS, raritySlug, skinTitle, weaponTypeDef } from "@/lib/skins/cs2";
 import { MERCH } from "@/config/merchandising";
 
@@ -26,32 +26,42 @@ interface ProductPageProps {
   params: Promise<{ slug: string }>;
 }
 
-const productBySlug = cachedQuery("product", (slug: string) =>
-  prisma.product.findUnique({
-    where: { slug },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      sku: true,
-      description: true,
-      shortDescription: true,
-      price: true,
-      quantity: true,
-      trackInventory: true,
-      metaTitle: true,
-      metaDescription: true,
-      status: true,
-      brand: true,
-      gtin: true,
-      ean: true,
-      condition: true,
-      createdAt: true,
-      skin: { select: { ...SKIN_SELECT, marketHashName: true } },
-      images: { orderBy: { sortOrder: "asc" }, select: { id: true, url: true, alt: true } },
-      categories: { select: { category: { select: { id: true, name: true, slug: true, parentId: true, isActive: true } } } },
+const productBySlug = cachedQuery(
+  "product",
+  (slug: string) =>
+    prisma.product.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        sku: true,
+        description: true,
+        shortDescription: true,
+        price: true,
+        quantity: true,
+        trackInventory: true,
+        metaTitle: true,
+        metaDescription: true,
+        status: true,
+        brand: true,
+        gtin: true,
+        ean: true,
+        condition: true,
+        createdAt: true,
+        skin: { select: { ...SKIN_SELECT, marketHashName: true } },
+        images: { orderBy: { sortOrder: "asc" }, select: { id: true, url: true, alt: true } },
+        categories: { select: { category: { select: { id: true, name: true, slug: true, parentId: true, isActive: true } } } },
+      },
+    }),
+  {
+    // Without the database, a slug that is not in the catalogue snapshot is a 404
+    // rather than an error page. A listed product with no cached page still errors.
+    fallback: async (slug) => {
+      if ((await activeProductCards()).some((p) => p.slug === slug)) throw new Error(`Product ${slug} is not cached and the database is unavailable`);
+      return null;
     },
-  }),
+  },
 );
 
 const getProduct = cache(async (slug: string) => {
