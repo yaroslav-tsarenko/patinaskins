@@ -100,15 +100,11 @@ export function TradeUrlField({
     );
   }
 
+  // Not a <form>: checkout renders this inside its own form, and a nested form makes
+  // the browser submit the outer one natively, reloading checkout before the URL is
+  // saved. Enter in the field and the button both call save() directly instead.
   return (
-    <form
-      data-trade-url="edit"
-      className={cn("flex flex-col gap-3", className)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        save();
-      }}
-    >
+    <div data-trade-url="edit" className={cn("flex flex-col gap-3", className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <label htmlFor={`${id}-input`} className="text-ui-md font-semibold text-ink">
           Steam trade URL
@@ -131,6 +127,11 @@ export function TradeUrlField({
         }}
         onBlur={() => setTouched(true)}
         onPaste={() => setTouched(true)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          if (!saving && draft.trim() && !mismatch) save();
+        }}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${id}-error` : `${id}-readout`}
         className={cn(controlClass, dataInputClass, "h-12 px-3.5", error && controlErrorClass)}
@@ -156,7 +157,7 @@ export function TradeUrlField({
       ) : null}
       {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" isLoading={saving} isDisabled={!draft.trim() || mismatch}>
+        <Button isLoading={saving} isDisabled={!draft.trim() || mismatch} onPress={save}>
           {autoSaveLabel ?? saveLabel}
         </Button>
         {steam.tradeUrlVerified ? (
@@ -172,6 +173,6 @@ export function TradeUrlField({
           </Button>
         ) : null}
       </div>
-    </form>
+    </div>
   );
 }
