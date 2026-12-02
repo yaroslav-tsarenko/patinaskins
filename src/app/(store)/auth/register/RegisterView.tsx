@@ -203,15 +203,13 @@ export function RegisterView() {
         <Checkbox
           id="rg-terms"
           label={t.rich("terms", {
-            link: (chunks) => (
+            terms: (chunks) => (
               <Link href="/policies/terms" target="_blank" className="font-semibold underline underline-offset-4">
                 {chunks}
               </Link>
             ),
-          })}
-          description={t.rich("privacy", {
-            link: (chunks) => (
-              <Link href="/policies/privacy" target="_blank" className="underline underline-offset-4">
+            privacy: (chunks) => (
+              <Link href="/policies/privacy" target="_blank" className="font-semibold underline underline-offset-4">
                 {chunks}
               </Link>
             ),

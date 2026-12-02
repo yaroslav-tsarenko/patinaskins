@@ -43,9 +43,12 @@ export async function GET(req: Request) {
     }
 
     let userId: string;
+    let termsAccepted: boolean;
     if (existing) {
       userId = existing.userId;
       await prisma.steamAccount.update({ where: { steamId64 }, data: steamData });
+      const user = await prisma.user.findUnique({ where: { id: userId }, select: { termsAcceptedAt: true } });
+      termsAccepted = Boolean(user?.termsAcceptedAt);
     } else {
       const user = await prisma.user.create({
         data: {
@@ -56,8 +59,12 @@ export async function GET(req: Request) {
         select: { id: true },
       });
       userId = user.id;
+      termsAccepted = false;
     }
     await setSessionCookie(userId);
+    // Steam sign-up skips the registration form and its consent checkbox, so ask for
+    // agreement to the Terms and Conditions and the Privacy Policy before going on.
+    if (!termsAccepted) return NextResponse.redirect(`${base}/auth/consent?next=${encodeURIComponent(next)}`);
     return NextResponse.redirect(dest);
   } catch (err) {
     console.error("[steam-callback] failed:", err instanceof Error ? err.message : err);

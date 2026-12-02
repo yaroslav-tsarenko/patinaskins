@@ -496,6 +496,11 @@ export function CheckoutView() {
                 {chunks}
               </Link>
             ),
+            privacy: (chunks) => (
+              <Link href="/policies/privacy" target="_blank" className="font-semibold underline underline-offset-4">
+                {chunks}
+              </Link>
+            ),
             refunds: (chunks) => (
               <Link href="/policies/returns" target="_blank" className="font-semibold underline underline-offset-4">
                 {chunks}
